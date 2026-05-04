@@ -484,6 +484,31 @@
     margin-top: 2px;
   }
 
+  .analysis-summary {
+    margin-top: 20px;
+    padding: 16px;
+    background: rgba(0,255,136,0.03);
+    border: 1px solid rgba(0,255,136,0.12);
+    border-left: 3px solid var(--accent);
+  }
+
+  .analysis-summary-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+
+  .analysis-summary-text {
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--text);
+    line-height: 1.6;
+    font-weight: 400;
+  }
+
   /* ─── LOADER ─── */
   .loader-wrap {
     display: none;
@@ -834,6 +859,20 @@
       `;
       grid.appendChild(card);
     });
+
+    // Overall analysis summary
+    const existingSummary = document.getElementById('d-summary');
+    if (existingSummary) existingSummary.remove();
+    if (r.summary_text) {
+      const summaryEl = document.createElement('div');
+      summaryEl.id = 'd-summary';
+      summaryEl.className = 'analysis-summary';
+      summaryEl.innerHTML = `
+        <div class="analysis-summary-label">📊 Analysis Summary</div>
+        <div class="analysis-summary-text">${r.summary_text}</div>
+      `;
+      grid.after(summaryEl);
+    }
 
     document.getElementById('detail-overlay').classList.add('open');
   }

@@ -12,7 +12,7 @@ MARKET_LOCKS = {
     "forex": Lock(),
     "stocks": Lock()
 }
-CACHE_TTL = 60 # seconds
+CACHE_TTL = 300 # seconds (5 minutes)
 
 SCAN_CACHE = {
     "crypto": {"timestamp": 0, "pair_results": None},
@@ -95,6 +95,68 @@ MARKETS = {
 }
 
 
+def generate_summary(timeframes, overall, alignment_score, buy_count, sell_count, neutral_count):
+    """Generate a single comprehensive analyst-style summary across all timeframes."""
+    SHORT_TF = ["1m", "5m", "15m"]
+    MID_TF   = ["1h", "4h"]
+    LONG_TF  = ["1d", "1w", "1M"]
+
+    def bias(tfs):
+        buys  = sum(1 for tf in tfs if "BUY"  in str(timeframes.get(tf, {}).get("recommendation", "")))
+        sells = sum(1 for tf in tfs if "SELL" in str(timeframes.get(tf, {}).get("recommendation", "")))
+        if buys > sells: return "bullish"
+        if sells > buys: return "bearish"
+        return "neutral"
+
+    short_bias = bias(SHORT_TF)
+    mid_bias   = bias(MID_TF)
+    long_bias  = bias(LONG_TF)
+    total_tf   = len(timeframes)
+
+    # Intro based on overall signal
+    direction = overall.lower()
+    if overall == "STRONG BUY":
+        intro = f"All {total_tf} timeframes are in strong bullish agreement, confirming a high-conviction uptrend."
+    elif overall == "STRONG SELL":
+        intro = f"All {total_tf} timeframes are in strong bearish agreement, confirming a high-conviction downtrend."
+    elif overall == "BUY":
+        intro = f"The majority of timeframes ({buy_count} of {total_tf}) are pointing upward, establishing a bullish bias."
+    elif overall == "SELL":
+        intro = f"The majority of timeframes ({sell_count} of {total_tf}) are pointing downward, establishing a bearish bias."
+    else:
+        intro = f"Timeframes are mixed with no clear dominant direction ({buy_count} bullish, {sell_count} bearish, {neutral_count} neutral)."
+
+    # Structure breakdown
+    parts = []
+    if short_bias == mid_bias == long_bias:
+        parts.append(f"Structure is fully aligned across short, medium, and long-term timeframes — all pointing {short_bias}.")
+    else:
+        desc = []
+        desc.append(f"short-term ({'/'.join(SHORT_TF)}) is {short_bias}")
+        desc.append(f"medium-term ({'/'.join(MID_TF)}) is {mid_bias}")
+        desc.append(f"long-term ({'/'.join(LONG_TF)}) is {long_bias}")
+        parts.append("Structure breakdown: " + ", ".join(desc) + ".")
+
+    # Conflict analysis
+    if short_bias != long_bias and short_bias != "neutral" and long_bias != "neutral":
+        if overall in ["BUY", "STRONG BUY"]:
+            parts.append("Note: Long-term trend is bullish but short-term momentum is pulling back — this may represent a healthy retracement or a potential entry point.")
+        elif overall in ["SELL", "STRONG SELL"]:
+            parts.append("Note: Long-term trend is bearish but short-term momentum is bouncing — this may represent a relief rally within a larger downtrend.")
+
+    # Alignment commentary
+    if alignment_score == 100:
+        parts.append(f"With {alignment_score}% alignment, this is the strongest possible confluence signal.")
+    elif alignment_score >= 87:
+        parts.append(f"At {alignment_score}% alignment, this is a high-conviction setup with very little disagreement across timeframes.")
+    elif alignment_score >= 75:
+        parts.append(f"At {alignment_score}% alignment, the signal is solid but one or two timeframes are not fully on board yet.")
+    else:
+        parts.append(f"At only {alignment_score}% alignment, the signal is weak and caution is advised — timeframes are not well-synchronized.")
+
+    return " ".join([intro] + parts)
+
+
 @app.get("/")
 def root():
     return FileResponse("static/index.html")
@@ -146,8 +208,8 @@ def scan(
                         chunk = formatted_pairs[i:i + CHUNK_SIZE]
                         chunk_pairs = pairs[i:i + CHUNK_SIZE]
                         
-                        # Sleep 1.0s to avoid TradingView 429 rate limit
-                        time.sleep(1.0)
+                        # Sleep 2.5s to avoid TradingView 429 rate limit
+                        time.sleep(2.5)
                         
                         batch_data = get_multiple_analysis(
                             screener=screener,
@@ -168,7 +230,6 @@ def scan(
                                     "sell": summary["SELL"],
                                     "neutral": summary["NEUTRAL"],
                                 }
-                                
                                 if "BUY" in rec: pair_results[p]["buy_count"] += 1
                                 elif "SELL" in rec: pair_results[p]["sell_count"] += 1
                                 else: pair_results[p]["neutral_count"] += 1
@@ -223,6 +284,10 @@ def scan(
             final_res["alignment_score"] = alignment_score
             final_res["overall"] = overall
             final_res["matches_filter"] = matches
+            final_res["summary_text"] = generate_summary(
+                res["timeframes"], overall, alignment_score,
+                res["buy_count"], res["sell_count"], res["neutral_count"]
+            )
             final_results.append(final_res)
 
     # Sort: matching items first, then by alignment score
@@ -270,7 +335,23 @@ def single_pair(
             else: result["neutral_count"] += 1
         except:
             result["timeframes"][tf_name] = {"recommendation": "ERROR"}
-            
+
+    # Calculate overall and alignment for single pair
+    bc = result["buy_count"]
+    sc = result["sell_count"]
+    total_tf = len(TIMEFRAMES)
+    alignment_score = round((bc / total_tf) * 100) if bc > sc else round((sc / total_tf) * 100)
+    if bc == total_tf: overall = "STRONG BUY"
+    elif bc >= total_tf * 0.75: overall = "BUY"
+    elif sc == total_tf: overall = "STRONG SELL"
+    elif sc >= total_tf * 0.75: overall = "SELL"
+    else: overall = "NEUTRAL"
+    result["overall"] = overall
+    result["alignment_score"] = alignment_score
+    result["summary_text"] = generate_summary(
+        result["timeframes"], overall, alignment_score,
+        bc, sc, result["neutral_count"]
+    )
     return result
 
 
